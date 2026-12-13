@@ -70,7 +70,7 @@ public partial class GameUI : MonoBehaviour
     };
 
     // Screens and popups.
-    RectTransform home, map, hud, win, lose, pause, settings, shop, stats, loading, toast, tutorial, offer, skins;
+    RectTransform home, map, hud, win, lose, pause, quit, settings, shop, stats, loading, toast, tutorial, offer, skins;
     Text tutorialIcon, tutorialTitle, tutorialBody;
     readonly List<RectTransform> popups = new();
     bool busy; // a level is being generated
@@ -115,6 +115,7 @@ public partial class GameUI : MonoBehaviour
         BuildWin();
         BuildLose();
         BuildPause();
+        BuildQuit();
         BuildSettings();
         BuildShop();
         BuildStats();
@@ -128,6 +129,7 @@ public partial class GameUI : MonoBehaviour
         Ads.Init();
         Purchases.Init();
         Purchases.Changed += RefreshShop;
+        Purchases.Changed += Ads.RefreshBanner; // Remove Ads bought or refunded
         Purchases.Message += Toast;
         CloudSave.Init();
         CloudSave.Changed += RefreshSettings;
@@ -883,6 +885,29 @@ public partial class GameUI : MonoBehaviour
         restart.GetComponent<RectTransform>().At(new Vector2(0.5f, 0f), new Vector2(160f, 60f), new Vector2(300f, 144f), new Vector2(0.5f, 0f));
     }
 
+    // Phone back button on the home screen: ask before closing the game.
+    void BuildQuit()
+    {
+        var card = Popup("Quit", 700f, out quit);
+        Glyph(card, Icon.Home, 130, Art.SaffronShade).rectTransform.At(new Vector2(0.5f, 1f), new Vector2(0f, -50f), new Vector2(160f, 160f), new Vector2(0.5f, 1f));
+        Label(card, "Leave the game?", 80, Art.Ink).rectTransform.At(new Vector2(0.5f, 1f), new Vector2(0f, -220f), new Vector2(700f, 110f), new Vector2(0.5f, 1f));
+        Label(card, "Your progress is saved.", 40, Art.Muted, Art.Body).rectTransform.At(new Vector2(0.5f, 1f), new Vector2(0f, -330f), new Vector2(660f, 60f), new Vector2(0.5f, 1f));
+
+        var stay = MakeButton(card, Style.Primary, "Stay", Icon.Play, 60, () => ClosePopup(quit));
+        stay.GetComponent<RectTransform>().At(new Vector2(0.5f, 0f), new Vector2(-160f, 60f), new Vector2(300f, 150f), new Vector2(0.5f, 0f));
+        var leave = OnCardButton(card, "Quit", Icon.Close, 56, QuitGame);
+        leave.GetComponent<RectTransform>().At(new Vector2(0.5f, 0f), new Vector2(160f, 60f), new Vector2(300f, 150f), new Vector2(0.5f, 0f));
+        LabelOf(leave).color = Art.Danger;
+        IconOf(leave).color = Art.Danger;
+    }
+
+    void QuitGame()
+    {
+        PlayerPrefs.Save();
+        CloudSave.Flush(); // sends any progress the cloud hasn't got yet (only while Auto backup is on)
+        Application.Quit();
+    }
+
     void BuildSettings()
     {
         var card = Popup("Settings", 780f, out settings);
@@ -1049,7 +1074,7 @@ public partial class GameUI : MonoBehaviour
         scroll.horizontal = false;
         scroll.scrollSensitivity = 40f;
 
-        removeAdsButton = ShopRow(list, Icon.NoAds, "Remove Ads", "No ads between levels", "Buy", null, false,
+        removeAdsButton = ShopRow(list, Icon.NoAds, "Remove Ads", "No banner or pop-up ads", "Buy", null, false,
             Purchases.BuyRemoveAds, out removeAdsSubtitle);
         freeCoinsButton = ShopRow(list, Icon.Ad, "Free Coins", $"Watch an ad for +{FreeCoinsAmount}", "Free", Icon.Ad, false,
             () => Rewarded("free_coins", () => { Progress.AddCoins(FreeCoinsAmount); Sfx.Play(Sfx.Sound.Coin); Toast($"+{FreeCoinsAmount} coins!"); }),
@@ -1094,7 +1119,7 @@ public partial class GameUI : MonoBehaviour
         bool owned = Progress.NoAds;
         LabelOf(removeAdsButton).text = owned ? "Owned" : Purchases.RemoveAdsPrice ?? "Buy";
         removeAdsButton.interactable = !owned;
-        removeAdsSubtitle.text = owned ? $"Ads off. {Progress.FreeRewardsLeft} free gifts today" : "No ads between levels";
+        removeAdsSubtitle.text = owned ? $"Ads off. {Progress.FreeRewardsLeft} free gifts today" : "No banner or pop-up ads";
         LabelOf(freeCoinsButton).text = "Free";
         IconOf(freeCoinsButton).text = RewardIcon;
         freeCoinsSubtitle.text = FreeReward ? $"+{FreeCoinsAmount} coins, no ad" : $"Watch an ad for +{FreeCoinsAmount}";
@@ -1465,6 +1490,7 @@ public partial class GameUI : MonoBehaviour
         else if (map.gameObject.activeSelf) ShowHome();
         else if (win.gameObject.activeSelf) ShowHome();
         else if (hud.gameObject.activeSelf && board.State == TangleBoard.GameState.Playing) OpenPopup(pause);
+        else if (home.gameObject.activeSelf) OpenPopup(quit);
     }
 
     static bool BackPressed()

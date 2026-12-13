@@ -79,6 +79,7 @@ public class TangleBoard : MonoBehaviour
     SkyDecor skyDecor;
     string skyName;
     Vector2Int fittedFor;
+    float appliedBannerPx;
 
     LevelDefs.LevelData level;
     PuzzleModel model;
@@ -110,7 +111,10 @@ public class TangleBoard : MonoBehaviour
         float pxToWorld = 2f * s / Screen.height;
         Rect safe = Screen.safeArea;
         float topInset = (Screen.height - safe.yMax) * pxToWorld;
-        float bottomInset = safe.yMin * pxToWorld;
+        // The ad banner (Ads.BannerPx) sits under the roof band; the UI's SafeArea leaves the same room.
+        appliedBannerPx = Ads.BannerPx;
+        SafeArea.BottomExtraPx = appliedBannerPx;
+        float bottomInset = (safe.yMin + appliedBannerPx) * pxToWorld;
 
         float hud = HudHeightPx * UiScale * pxToWorld + topInset;
         chhatY = s - hud - 0.55f;
@@ -364,7 +368,14 @@ public class TangleBoard : MonoBehaviour
 
     void Update()
     {
-        if (Screen.width != fittedFor.x || Screen.height != fittedFor.y)
+        // A banner that appears or goes away on the home screen moves the layout at once; mid-level the
+        // kites keep their places and the next level picks it up (so does the UI, through SafeArea).
+        if (level == null && Ads.BannerPx != appliedBannerPx)
+        {
+            ComputeLayout();
+            FitBackground();
+        }
+        else if (Screen.width != fittedFor.x || Screen.height != fittedFor.y)
         {
             // Without a level the whole layout can follow; mid-level only the background does (kites keep their places).
             if (level == null) ComputeLayout();

@@ -3,13 +3,36 @@ using System.Xml;
 using UnityEditor.Android;
 using UnityEngine;
 
-// Turns off Android auto-backup (android:allowBackup="false") in the generated Gradle project, so saves
-// (coins, hints, progress) can't be pulled out with adb backup and edited. tools:replace wins over any
-// library that sets it to true. Runs on every Android build.
+// Turns on Android Auto Backup for the game's saves (PlayerPrefs = shared prefs): Android backs them up to the
+// player's Google Drive about once a day and restores them on reinstall or a new phone. No sign-in needed.
+// Cheat guard: saves (coins, hints, progress) must not come out through `adb backup`.
+//  - Android 12+: adb backup skips apps that target 31+, and data_extraction_rules covers cloud + device transfer.
+//  - Android 9-11: backup_rules only includes the prefs when the backup is client-side encrypted (cloud, not adb).
+//  - Android 7-8: requireFlags is ignored there, so adb backup could still read them (small, old share).
+// tools:replace wins over any library that sets these. Runs on every Android build.
 public class AndroidManifestFix : IPostGenerateGradleAndroidProject
 {
     const string AndroidNs = "http://schemas.android.com/apk/res/android";
     const string ToolsNs = "http://schemas.android.com/tools";
+
+    const string BackupRules =
+@"<?xml version=""1.0"" encoding=""utf-8""?>
+<full-backup-content>
+    <include domain=""sharedpref"" path=""."" requireFlags=""clientSideEncryption"" />
+</full-backup-content>
+";
+
+    const string ExtractionRules =
+@"<?xml version=""1.0"" encoding=""utf-8""?>
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain=""sharedpref"" path=""."" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain=""sharedpref"" path=""."" />
+    </device-transfer>
+</data-extraction-rules>
+";
 
     public int callbackOrder => 0;
 
@@ -18,8 +41,14 @@ public class AndroidManifestFix : IPostGenerateGradleAndroidProject
     {
         foreach (var module in new[] { path, Path.Combine(path, "..", "launcher") })
         {
-            string manifest = Path.Combine(module, "src", "main", "AndroidManifest.xml");
-            if (File.Exists(manifest)) Patch(manifest);
+            string main = Path.Combine(module, "src", "main");
+            string manifest = Path.Combine(main, "AndroidManifest.xml");
+            if (!File.Exists(manifest)) continue;
+            string xmlDir = Path.Combine(main, "res", "xml");
+            Directory.CreateDirectory(xmlDir);
+            File.WriteAllText(Path.Combine(xmlDir, "kt_backup_rules.xml"), BackupRules);
+            File.WriteAllText(Path.Combine(xmlDir, "kt_data_extraction_rules.xml"), ExtractionRules);
+            Patch(manifest);
         }
     }
 
@@ -36,12 +65,15 @@ public class AndroidManifestFix : IPostGenerateGradleAndroidProject
             app = doc.CreateElement("application");
             root.AppendChild(app);
         }
-        Set(doc, app, "android", "allowBackup", AndroidNs, "false");
+        Set(doc, app, "android", "allowBackup", AndroidNs, "true");
+        Set(doc, app, "android", "fullBackupContent", AndroidNs, "@xml/kt_backup_rules");
+        Set(doc, app, "android", "dataExtractionRules", AndroidNs, "@xml/kt_data_extraction_rules");
         string replace = app.GetAttribute("replace", ToolsNs);
-        if (!replace.Contains("android:allowBackup"))
-            Set(doc, app, "tools", "replace", ToolsNs, string.IsNullOrEmpty(replace) ? "android:allowBackup" : replace + ",android:allowBackup");
+        foreach (var a in new[] { "android:allowBackup", "android:fullBackupContent", "android:dataExtractionRules" })
+            if (!replace.Contains(a)) replace = string.IsNullOrEmpty(replace) ? a : replace + "," + a;
+        Set(doc, app, "tools", "replace", ToolsNs, replace);
         doc.Save(file);
-        Debug.Log("[AndroidManifestFix] allowBackup=false in " + file);
+        Debug.Log("[AndroidManifestFix] Auto Backup on (prefs only) in " + file);
     }
 
     // Explicit prefixes, so the file says android:/tools: instead of generated ones.

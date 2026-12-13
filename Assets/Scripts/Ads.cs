@@ -1,25 +1,50 @@
 using System;
+using System.Linq;
 using UnityEngine;
 #if !UNITY_EDITOR && UNITY_ANDROID
 using GoogleMobileAds.Api;
+using GoogleMobileAds.Common;
 using GoogleMobileAds.Ump.Api;
 #endif
 
-// Google AdMob (Google Mobile Ads Unity plugin 11.5.0, in Assets/GoogleMobileAds) with few ads:
-// - Rewarded: only when the player asks for one ("+1 FREE" slot, continue after losing, Free Coins in the shop).
+// Google AdMob (Google Mobile Ads Unity plugin 11.5.0, in Assets/GoogleMobileAds), kept fair:
+// - Rewarded: only when the player asks for one ("+1 FREE" slot, continue after losing, Free Coins, boosters).
 // - Interstitial: only after a win, from level FirstInterstitialLevel on, at most once every InterstitialEveryWins
 //   wins and never within MinGapSeconds of another full-screen ad. Never after a loss.
-// - No banners and no app-open ads.
-// The IDs are Google's public TEST IDs (they always serve test ads and pay nothing). Before release put the real
-// App ID in Assets/GoogleMobileAds/Resources/GoogleMobileAdsSettings.asset and the real ad unit IDs below.
+// - App open: only when the player comes back after AwaySeconds+ away, from level FirstInterstitialLevel on,
+//   never on a cold start and never within MinGapSeconds of another full-screen ad.
+// - Banner: an adaptive banner at the bottom of the screen. BannerPx is its height; the board and the UI
+//   (TangleBoard.ComputeLayout, SafeArea) leave that much room so it never covers a kite or a button.
+// Test = true uses Google's public TEST units (always fill, never pay). For release put the Kite Tangle units
+// from AdMob in the Live* constants and set Test = false; Builder writes the matching App ID into the plugin settings.
 // Consent (GDPR/EEA) goes through Google's UMP form before any ad is requested.
-// In the Editor and desktop builds there is no SDK: rewarded ads succeed at once and no interstitial shows.
-// Remove Ads (Progress.NoAds): no interstitials at all; GameUI gives rewards without an ad (a few a day).
+// In the Editor and desktop builds there is no SDK: rewarded ads succeed at once and no interstitial shows
+// (-bannerpx N on a desktop build fakes a banner of N pixels for the screenshot tour).
+// Remove Ads (Progress.NoAds): no interstitials, app-open ads or banner; GameUI gives rewards without an ad (a few a day).
 // Testing "no ad available": a file named ads_off_test in Application.persistentDataPath (on a phone:
 //   adb shell touch /sdcard/Android/data/com.zekoclub.kitetangle/files/ads_off_test
 // then restart the app), or -noads on a desktop build, makes every ad fail to load, so the coin options can be checked.
 public static class Ads
 {
+    public const bool Test = true;
+
+    // Kite Tangle's own AdMob app and units (AdMob > Apps > Kite Tangle). Empty until they are created.
+    public const string LiveAppId = "";
+    const string LiveRewarded = "";
+    const string LiveInterstitial = "";
+    const string LiveAppOpen = "";
+    const string LiveBanner = "";
+
+    public const string TestAppId = "ca-app-pub-3940256099942544~3347511713";
+    public static string AppId => Test ? TestAppId : LiveAppId;
+    public static bool LiveIdsMissing => new[] { LiveAppId, LiveRewarded, LiveInterstitial, LiveAppOpen, LiveBanner }
+        .Any(string.IsNullOrEmpty);
+
+    const string RewardedUnitId = Test ? "ca-app-pub-3940256099942544/5224354917" : LiveRewarded;
+    const string InterstitialUnitId = Test ? "ca-app-pub-3940256099942544/1033173712" : LiveInterstitial;
+    const string AppOpenUnitId = Test ? "ca-app-pub-3940256099942544/9257395921" : LiveAppOpen;
+    const string BannerUnitId = Test ? "ca-app-pub-3940256099942544/9214589741" : LiveBanner;
+
     public static readonly bool TestNoFill = DetectTestNoFill();
 
     static bool DetectTestNoFill()
@@ -32,12 +57,14 @@ public static class Ads
         catch (Exception) { return false; }
     }
 
-    const string RewardedUnitId = "ca-app-pub-3940256099942544/5224354917";      // TEST rewarded
-    const string InterstitialUnitId = "ca-app-pub-3940256099942544/1033173712";  // TEST interstitial
 
     public const int FirstInterstitialLevel = 10;
     public const int InterstitialEveryWins = 4;
     public const float MinGapSeconds = 180f;
+    public const float AwaySeconds = 30f;
+
+    // Height of the bottom banner in screen pixels (0 while there is none). Read by TangleBoard.ComputeLayout.
+    public static float BannerPx { get; private set; }
 
     static int winsSinceInterstitial;
     static float lastFullScreenAt = -MinGapSeconds;
@@ -56,6 +83,10 @@ public static class Ads
     static RewardedAd rewarded;
     static InterstitialAd interstitial;
     static float retryRewardedAt;
+    static AppOpenAd appOpen;
+    static DateTime appOpenLoadedAt, wentAway = DateTime.MaxValue;
+    static bool loadingAppOpen, showingAd;
+    static BannerView banner;
 
     // Call once at startup: asks for consent where the law needs it, then starts the SDK.
     public static void Init()
@@ -80,7 +111,14 @@ public static class Ads
         if (initialised) return;
         initialised = true;
         MobileAds.RaiseAdEventsOnUnityMainThread = true;
-        MobileAds.Initialize(_ => { LoadRewarded(); LoadInterstitial(); });
+        MobileAds.Initialize(_ =>
+        {
+            LoadRewarded();
+            LoadInterstitial();
+            LoadAppOpen();
+            RefreshBanner();
+            AppStateEventNotifier.AppStateChanged += OnAppState;
+        });
     }
 
     // Settings shows a "Privacy choices" button when this is true (EEA users must be able to change consent).
@@ -147,15 +185,14 @@ public static class Ads
         {
             if (finished) return;
             finished = true;
-            AudioListener.pause = false;
-            lastFullScreenAt = Time.realtimeSinceStartup;
+            AdClosed();
             ad.Destroy();
             LoadRewarded();
             onDone?.Invoke(earned);
         }
         ad.OnAdFullScreenContentClosed += Finish;
         ad.OnAdFullScreenContentFailed += error => { Debug.LogWarning($"[Ads] Rewarded '{placement}' could not show: {error.GetMessage()}"); Finish(); };
-        AudioListener.pause = true;
+        AdOpening();
         ad.Show(_ => earned = true);
     }
 
@@ -176,19 +213,124 @@ public static class Ads
         {
             if (finished) return;
             finished = true;
-            AudioListener.pause = false;
-            lastFullScreenAt = Time.realtimeSinceStartup;
+            AdClosed();
             ad.Destroy();
             LoadInterstitial();
             onDone?.Invoke();
         }
         ad.OnAdFullScreenContentClosed += Finish;
         ad.OnAdFullScreenContentFailed += error => { Debug.LogWarning("[Ads] Interstitial could not show: " + error.GetMessage()); Finish(); };
-        AudioListener.pause = true;
+        AdOpening();
         ad.Show();
     }
+
+    // ---------- app open ----------
+
+    static void LoadAppOpen()
+    {
+        if (TestNoFill || Progress.NoAds || !initialised || loadingAppOpen) return;
+        loadingAppOpen = true;
+        AppOpenAd.Load(AppOpenUnitId, new AdRequest(), (ad, error) =>
+        {
+            loadingAppOpen = false;
+            if (error != null || ad == null)
+            {
+                Debug.LogWarning("[Ads] App open failed to load: " + (error?.GetMessage() ?? "no ad"));
+                return;
+            }
+            appOpen?.Destroy();
+            appOpen = ad;
+            appOpenLoadedAt = DateTime.UtcNow;
+        });
+    }
+
+    static void OnAppState(AppState state)
+    {
+        if (state == AppState.Background) { if (!showingAd) wentAway = DateTime.UtcNow; return; }
+        double away = (DateTime.UtcNow - wentAway).TotalSeconds;
+        wentAway = DateTime.MaxValue;
+        if (away >= AwaySeconds) MaybeAppOpen();
+    }
+
+    static void MaybeAppOpen()
+    {
+        if (showingAd || Progress.NoAds || Progress.Level < FirstInterstitialLevel) return;
+        if (Time.realtimeSinceStartup - lastFullScreenAt < MinGapSeconds) return;
+        var ad = appOpen;
+        if (ad == null || (DateTime.UtcNow - appOpenLoadedAt).TotalHours >= 4 || !ad.CanShowAd())
+        {
+            // App open ads expire after 4 hours.
+            ad?.Destroy();
+            appOpen = null;
+            LoadAppOpen();
+            return;
+        }
+        appOpen = null;
+        bool finished = false;
+        void Finish()
+        {
+            if (finished) return;
+            finished = true;
+            AdClosed();
+            ad.Destroy();
+            LoadAppOpen();
+        }
+        ad.OnAdFullScreenContentClosed += Finish;
+        ad.OnAdFullScreenContentFailed += error => { Debug.LogWarning("[Ads] App open could not show: " + error.GetMessage()); Finish(); };
+        AdOpening();
+        ad.Show();
+    }
+
+    // ---------- banner ----------
+
+    // Creates the bottom banner, or removes it once Remove Ads is owned. Call again after a purchase or refund.
+    public static void RefreshBanner()
+    {
+        if (!initialised) return;
+        if (Progress.NoAds || TestNoFill)
+        {
+            banner?.Destroy();
+            banner = null;
+            BannerPx = 0;
+            return;
+        }
+        if (banner != null) return;
+        var size = AdSize.GetCurrentOrientationAnchoredAdaptiveBannerAdSizeWithWidth(AdSize.FullWidth);
+        var b = banner = new BannerView(BannerUnitId, size, AdPosition.Bottom);
+        b.OnBannerAdLoaded += () => { if (b == banner) BannerPx = b.GetHeightInPixels(); };
+        b.OnBannerAdLoadFailed += error =>
+        {
+            Debug.LogWarning("[Ads] Banner failed to load: " + error?.GetMessage());
+            // The space stays reserved once a banner has shown, so the board doesn't jump; the SDK retries by itself.
+        };
+        b.LoadAd(new AdRequest());
+    }
+
+    static void AdOpening()
+    {
+        showingAd = true;
+        AudioListener.pause = true; // game sound is paused while a full-screen ad plays
+    }
+
+    static void AdClosed()
+    {
+        showingAd = false;
+        AudioListener.pause = false;
+        lastFullScreenAt = Time.realtimeSinceStartup;
+        wentAway = DateTime.MaxValue; // a click-through to the browser doesn't count as being away
+    }
 #else
-    public static void Init() { }
+    public static void Init()
+    {
+        // Desktop screenshot tour: -bannerpx N fakes a banner N pixels high.
+        var args = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(args, "-bannerpx");
+        if (i >= 0 && i + 1 < args.Length && float.TryParse(args[i + 1], out float px)) fakeBannerPx = px;
+        RefreshBanner();
+    }
+
+    static float fakeBannerPx;
+    public static void RefreshBanner() => BannerPx = Progress.NoAds ? 0 : fakeBannerPx;
     public static bool PrivacyOptionsRequired => false;
     public static void ShowPrivacyOptions() { }
     public static bool RewardedReady => !TestNoFill;

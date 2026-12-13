@@ -251,19 +251,23 @@ public class Confetti : MonoBehaviour
 }
 
 // Fits its RectTransform to Screen.safeArea (notches, rounded corners, gesture bars).
+// BottomExtraPx (the ad banner's height, set by TangleBoard.ComputeLayout) is kept free at the bottom too.
 public class SafeArea : MonoBehaviour
 {
+    public static float BottomExtraPx;
     Rect applied;
+    float appliedExtra = -1f;
 
     void Awake() => Update();
 
     void Update()
     {
         Rect safe = Screen.safeArea;
-        if (safe == applied || Screen.width == 0 || Screen.height == 0) return;
+        if ((safe == applied && BottomExtraPx == appliedExtra) || Screen.width == 0 || Screen.height == 0) return;
         applied = safe;
+        appliedExtra = BottomExtraPx;
         var rt = (RectTransform)transform;
-        rt.anchorMin = new Vector2(safe.xMin / Screen.width, safe.yMin / Screen.height);
+        rt.anchorMin = new Vector2(safe.xMin / Screen.width, Mathf.Min(safe.yMin + BottomExtraPx, safe.yMax) / Screen.height);
         rt.anchorMax = new Vector2(safe.xMax / Screen.width, safe.yMax / Screen.height);
         rt.offsetMin = rt.offsetMax = Vector2.zero;
     }

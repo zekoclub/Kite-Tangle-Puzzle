@@ -44,6 +44,14 @@ public static class Builder
         PlayerSettings.SplashScreen.showUnityLogo = false;
         ApplyIcons();
 
+        if (!Ads.Test && Ads.LiveIdsMissing)
+        {
+            Debug.LogError("[Builder] Ads.Test is false but a Live* AdMob id in Ads.cs is empty.");
+            return false;
+        }
+        ApplyAdMobAppId();
+        if (release && Ads.Test) Debug.LogWarning("[Builder] Release bundle with TEST ads (Ads.Test = true). Fine for internal testing, not for production.");
+
         if (int.TryParse(ArgValue("-versionCode"), out int code)) PlayerSettings.Android.bundleVersionCode = code;
         string name = ArgValue("-versionName");
         if (!string.IsNullOrEmpty(name)) PlayerSettings.bundleVersion = name;
@@ -180,6 +188,21 @@ public static class Builder
         PlayerSettings.Android.keyaliasPass = keyPass;
         Debug.Log($"[Builder] Signing with upload key '{alias}'.");
         return true;
+    }
+
+    // Writes Ads.AppId (test or live) into the Google Mobile Ads plugin settings, which go into the manifest.
+    static void ApplyAdMobAppId()
+    {
+        var type = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(a => a.GetType("GoogleMobileAds.Editor.GoogleMobileAdsSettings"))
+            .FirstOrDefault(t => t != null) ?? throw new Exception("Google Mobile Ads plugin not found");
+        var flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance
+            | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        var settings = (ScriptableObject)type.GetMethod("LoadInstance", flags).Invoke(null, null);
+        type.GetProperty("GoogleMobileAdsAndroidAppId", flags).SetValue(settings, Ads.AppId);
+        EditorUtility.SetDirty(settings);
+        AssetDatabase.SaveAssets();
+        Debug.Log("[Builder] AdMob app id " + Ads.AppId);
     }
 
     static string ArgValue(string flag)

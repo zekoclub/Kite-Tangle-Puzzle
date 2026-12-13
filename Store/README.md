@@ -9,7 +9,7 @@ Put every Play Store file and text for Kite Tangle here. Lines marked **TODO** a
 | `privacy-policy.html` | Privacy policy page (AdMob ads, nothing else collected) | Draft, **TODO**: host it on zekoclub.com |
 | `app-ads.txt` | Line AdMob checks on your website | **TODO**: confirm the publisher ID, host it on zekoclub.com |
 | `play-icon-512.png` | 512 x 512 Play icon (made by `Tools/gen_icon.py`) | Done |
-| `feature-graphic-1024x500.png` | Banner at the top of the listing | **TODO**: add it (1024 x 500, PNG/JPG, no transparency) |
+| `feature-graphic-1024x500.png` | Banner at the top of the listing | Done 2026-12-13: made by `python3 Tools/gen_feature_graphic.py ["Title"] ["Tagline"]` (1024 x 500 PNG, no transparency) |
 | `screenshots/` | Phone screenshots, 2 to 8 | **TODO**: add the real ones (see `screenshots/README.md`) |
 
 The game itself still uses Google's **test** ads. Before the production release, see "Ads" in `play-console-checklist.md`.

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.IO;
 using UnityEngine;
+using static UIKit;
 
 // Screenshot tour of every screen, for design review on a desktop build (Builder.BuildLinuxTour).
 // Only runs when the player is started with -uitour <folder>; it never runs on a phone.
@@ -13,7 +14,26 @@ public partial class GameUI
         int i = Array.IndexOf(args, "-uitour");
         if (i < 0 || i + 1 >= args.Length) return;
         Progress.Sound = false;
+        if (Ads.BannerPx > 0) FakeBanner(); // -bannerpx N: show where the ad banner goes
         StartCoroutine(Tour(args[i + 1]));
+    }
+
+    // A gray "Ad" strip as tall as the fake banner, drawn over everything at the bottom of the screen.
+    void FakeBanner()
+    {
+        var go = new GameObject("FakeBanner", typeof(RectTransform), typeof(Canvas), typeof(UnityEngine.UI.CanvasScaler));
+        go.transform.SetParent(transform, false);
+        var canvas = go.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 1000;
+        var strip = Img((RectTransform)go.transform, "Strip", null, new Color(0.35f, 0.35f, 0.38f, 1f));
+        var rt = strip.rectTransform;
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = new Vector2(1f, 0f);
+        rt.pivot = new Vector2(0.5f, 0f);
+        rt.anchoredPosition = Vector2.zero;
+        rt.sizeDelta = new Vector2(0f, Ads.BannerPx); // a plain canvas (no scaler mode) works in screen pixels
+        Label(strip.rectTransform, "Test Ad (banner)", 24, Color.white, Art.Body).rectTransform.Fill();
     }
 
     IEnumerator Shot(string folder, string name)
@@ -89,6 +109,10 @@ public partial class GameUI
         OpenPopup(pause);
         yield return Shot(folder, "10-pause");
         CloseAllPopups();
+        ShowHome();
+        OpenPopup(quit);
+        yield return Shot(folder, "10b-quit");
+        CloseAllPopups();
         CloudSave.Preview = true; // desktop: show the backup rows as a signed-in player sees them
         RefreshSettings();
         OpenPopup(settings);
@@ -104,6 +128,7 @@ public partial class GameUI
         OpenPopup(shop);
         yield return Shot(folder, "12-shop");
         CloseAllPopups();
+        yield return Play(13); // the quit step went Home, so load a level again for the Lose screen
 
         for (int t = 0; t < 3; t++)
         {
