@@ -1,7 +1,7 @@
 # Google Play listing: Kite Tangle
 
 ## App details
-- **App name (max 30 characters):** Kite Tangle: String Puzzle (26 characters; owner, 2026-12-12)
+- **App name (max 30 characters):** Kite Tangle: Rope Untangle (26 characters; app created in Play Console by the owner on 2026-12-12)
 - **Package ID:** `com.zekoclub.kitetangle` (set in `Assets/Scripts/Editor/Builder.cs`; it can never change after the first upload)
 - **Developer name:** ZekoClub   **TODO:** check it matches your Play developer account
 - **Developer website:** https://zekoclub.com
@@ -17,7 +17,7 @@
 Untangle kite strings in a relaxing Basant puzzle. Free, match & fly every kite!
 
 ## Full description (max 4000 characters; SEO version, 2026-12-13, about 2,400)
-Untangle the kite strings and free every kite in this relaxing string puzzle game inspired by Basant, the spring kite festival!
+Untangle the kite strings and free every kite in this relaxing rope and string puzzle game inspired by Basant, the spring kite festival!
 
 The sky is full of colorful kites (patang), and every string (dor) is tied to a charkhi on the rooftop. The strings cross over each other, and that's the puzzle: you can only free a kite when no other string lies on top of its string. Pick the right kite and it flies to the rooftop (chhat) of its color. Pick the wrong one and you lose a heart. Plan your moves, untangle the knot and shout "Bo Kata!"
 
